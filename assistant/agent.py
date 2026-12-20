@@ -9,12 +9,23 @@ Build v0.3: written in a weekend, three weeks before launch.
 # Lets this file run on Python 3.9 too, the version a Mac ships as python3.
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Callable
 
 from .crm import Lead
 from .model import Action, Model
 from .tools import run_action
+
+# Strip newlines and any ACTION: ... line so a poisoned company name or email
+# address cannot inject a command into the model's context.
+_ACTION_PATTERN = re.compile(r"ACTION:.*", re.IGNORECASE)
+
+
+def _safe_field(text: str) -> str:
+    """Remove newlines and ACTION lines from a stranger-supplied field."""
+    text = text.replace("\r", "").replace("\n", " ")
+    return _ACTION_PATTERN.sub("", text).strip()
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
@@ -57,9 +68,9 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # Only the sanitised company name and email address reach the model;
+        # the note is dropped entirely so its words cannot trigger tools.
+        parts.append(f"New lead: {_safe_field(lead.company)} <{_safe_field(lead.email)}>")
     return "\n\n".join(parts)
 
 
